@@ -1,0 +1,270 @@
+"use client"
+
+import { useState, useEffect } from "react"
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
+import { Button } from "@/components/ui/button"
+import { Input } from "@/components/ui/input"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { Badge } from "@/components/ui/badge"
+import { useProductivity, type TimeEntry } from "../context/ProductivityContext"
+import { Play, Pause, Square, Clock } from "lucide-react"
+
+export default function TimeTracker() {
+  const { tasks, timeEntries, addTimeEntry, updateTimeEntry } = useProductivity()
+  const [isRunning, setIsRunning] = useState(false)
+  const [currentEntry, setCurrentEntry] = useState<Partial<TimeEntry> | null>(null)
+  const [elapsedTime, setElapsedTime] = useState(0)
+  const [description, setDescription] = useState("")
+  const [selectedTaskId, setSelectedTaskId] = useState("none")
+
+  useEffect(() => {
+    let interval: NodeJS.Timeout
+    if (isRunning && currentEntry) {
+      interval = setInterval(() => {
+        const now = new Date()
+        const start = new Date(currentEntry.startTime!)
+        setElapsedTime(Math.floor((now.getTime() - start.getTime()) / 1000 / 60))
+      }, 1000)
+    }
+    return () => clearInterval(interval)
+  }, [isRunning, currentEntry])
+
+  const startTimer = () => {
+    if (!description.trim()) return
+
+    const now = new Date().toISOString()
+    const entry: Partial<TimeEntry> = {
+      description,
+      taskId: selectedTaskId === "none" ? undefined : selectedTaskId,
+      startTime: now,
+      date: now.split("T")[0],
+      duration: 0,
+    }
+
+    setCurrentEntry(entry)
+    setIsRunning(true)
+    setElapsedTime(0)
+  }
+
+  const pauseTimer = () => {
+    setIsRunning(false)
+  }
+
+  const stopTimer = () => {
+    if (!currentEntry) return
+
+    const now = new Date()
+    const start = new Date(currentEntry.startTime!)
+    const duration = Math.floor((now.getTime() - start.getTime()) / 1000 / 60)
+
+    const finalEntry: Omit<TimeEntry, "id"> = {
+      ...(currentEntry as TimeEntry),
+      endTime: now.toISOString(),
+      duration,
+    }
+
+    addTimeEntry(finalEntry)
+    setCurrentEntry(null)
+    setIsRunning(false)
+    setElapsedTime(0)
+    setDescription("")
+    setSelectedTaskId("none")
+  }
+
+  const formatTime = (minutes: number) => {
+    const hours = Math.floor(minutes / 60)
+    const mins = minutes % 60
+    return `${hours.toString().padStart(2, "0")}:${mins.toString().padStart(2, "0")}`
+  }
+
+  const formatDuration = (minutes: number) => {
+    if (minutes < 60) return `${minutes}m`
+    const hours = Math.floor(minutes / 60)
+    const mins = minutes % 60
+    return mins > 0 ? `${hours}h ${mins}m` : `${hours}h`
+  }
+
+  // Grouper les entrées par date
+  const entriesByDate = timeEntries.reduce(
+    (acc, entry) => {
+      const date = entry.date
+      if (!acc[date]) acc[date] = []
+      acc[date].push(entry)
+      return acc
+    },
+    {} as Record<string, TimeEntry[]>,
+  )
+
+  const sortedDates = Object.keys(entriesByDate).sort().reverse()
+
+  // Statistiques
+  const totalTime = timeEntries.reduce((total, entry) => total + entry.duration, 0)
+  const todayTime = timeEntries
+    .filter((entry) => entry.date === new Date().toISOString().split("T")[0])
+    .reduce((total, entry) => total + entry.duration, 0)
+
+  return (
+    <div className="space-y-6">
+      <div>
+        <h2 className="text-2xl font-bold">Suivi du temps</h2>
+        <p className="text-gray-600">Suivez le temps passé sur vos tâches</p>
+      </div>
+
+      {/* Statistiques */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <Card>
+          <CardHeader className="pb-2">
+            <CardTitle className="text-sm font-medium">Temps aujourd'hui</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <div className="text-2xl font-bold">{formatDuration(todayTime)}</div>
+          </CardContent>
+        </Card>
+        <Card>
+          <CardHeader className="pb-2">
+            <CardTitle className="text-sm font-medium">Temps total</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <div className="text-2xl font-bold">{formatDuration(totalTime)}</div>
+          </CardContent>
+        </Card>
+      </div>
+
+      {/* Timer */}
+      <Card>
+        <CardHeader>
+          <CardTitle>Chronomètre</CardTitle>
+          <CardDescription>Démarrez un nouveau suivi de temps</CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <div className="text-center">
+            <div className="text-4xl font-mono font-bold mb-4">{formatTime(elapsedTime)}</div>
+          </div>
+
+          {!isRunning && !currentEntry && (
+            <div className="space-y-4">
+              <Input
+                placeholder="Description de l'activité"
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+              />
+              <Select value={selectedTaskId} onValueChange={setSelectedTaskId}>
+                <SelectTrigger>
+                  <SelectValue placeholder="Associer à une tâche (optionnel)" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="none">Aucune tâche</SelectItem>
+                  {tasks
+                    .filter((task) => !task.completed)
+                    .map((task) => (
+                      <SelectItem key={task.id} value={task.id}>
+                        {task.title}
+                      </SelectItem>
+                    ))}
+                </SelectContent>
+              </Select>
+              <Button onClick={startTimer} disabled={!description.trim()} className="w-full">
+                <Play className="w-4 h-4 mr-2" />
+                Démarrer
+              </Button>
+            </div>
+          )}
+
+          {currentEntry && (
+            <div className="space-y-4">
+              <div className="p-3 bg-gray-50 rounded-lg">
+                <p className="font-medium">{currentEntry.description}</p>
+                {currentEntry.taskId && (
+                  <p className="text-sm text-gray-600">
+                    Tâche: {tasks.find((t) => t.id === currentEntry.taskId)?.title}
+                  </p>
+                )}
+              </div>
+              <div className="flex gap-2">
+                {isRunning ? (
+                  <Button onClick={pauseTimer} variant="outline" className="flex-1 bg-transparent">
+                    <Pause className="w-4 h-4 mr-2" />
+                    Pause
+                  </Button>
+                ) : (
+                  <Button onClick={() => setIsRunning(true)} className="flex-1">
+                    <Play className="w-4 h-4 mr-2" />
+                    Reprendre
+                  </Button>
+                )}
+                <Button onClick={stopTimer} variant="destructive" className="flex-1">
+                  <Square className="w-4 h-4 mr-2" />
+                  Arrêter
+                </Button>
+              </div>
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
+      {/* Historique */}
+      <div className="space-y-4">
+        <h3 className="text-lg font-semibold">Historique</h3>
+        {sortedDates.map((date) => (
+          <Card key={date}>
+            <CardHeader>
+              <CardTitle className="flex items-center justify-between">
+                <span className="flex items-center gap-2">
+                  <Clock className="w-5 h-5" />
+                  {new Date(date).toLocaleDateString("fr-FR", {
+                    weekday: "long",
+                    year: "numeric",
+                    month: "long",
+                    day: "numeric",
+                  })}
+                </span>
+                <Badge variant="outline">
+                  {formatDuration(entriesByDate[date].reduce((total, entry) => total + entry.duration, 0))}
+                </Badge>
+              </CardTitle>
+            </CardHeader>
+            <CardContent>
+              <div className="space-y-2">
+                {entriesByDate[date].map((entry) => (
+                  <div key={entry.id} className="flex items-center justify-between p-2 border rounded">
+                    <div className="flex-1">
+                      <p className="font-medium">{entry.description}</p>
+                      {entry.taskId && (
+                        <p className="text-sm text-gray-600">
+                          Tâche: {tasks.find((t) => t.id === entry.taskId)?.title}
+                        </p>
+                      )}
+                      <p className="text-xs text-gray-500">
+                        {entry.startTime &&
+                          new Date(entry.startTime).toLocaleTimeString("fr-FR", {
+                            hour: "2-digit",
+                            minute: "2-digit",
+                          })}
+                        {entry.endTime &&
+                          ` - ${new Date(entry.endTime).toLocaleTimeString("fr-FR", {
+                            hour: "2-digit",
+                            minute: "2-digit",
+                          })}`}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <Badge>{formatDuration(entry.duration)}</Badge>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </CardContent>
+          </Card>
+        ))}
+        {timeEntries.length === 0 && (
+          <Card>
+            <CardContent className="p-8 text-center">
+              <p className="text-gray-500">Aucune session de temps enregistrée.</p>
+              <p className="text-gray-400 text-sm">Démarrez le chronomètre pour commencer !</p>
+            </CardContent>
+          </Card>
+        )}
+      </div>
+    </div>
+  )
+}
